@@ -61,10 +61,30 @@ Plugin -> LanguageTool -> Check
 
 # Installation and configuration
 
-To install and configure the vim-LanguageTool plugin, refer to
-the documentation:
+Use Vim 8.2 or newer with JSON support, the location list, and
+`encoding=utf-8`. Install the [standalone LanguageTool
+distribution](https://languagetool.org/download/) and a matching Java runtime
+(Java 17 or newer for LanguageTool 6.6). Keep the extracted directory intact.
+Set the JAR path in your vimrc, for example:
 
-  https://github.com/dpelle/vim-LanguageTool/blob/master/doc/LanguageTool.txt
+```vim
+let g:languagetool_jar = $HOME . '/LanguageTool-6.6/languagetool-commandline.jar'
+let g:languagetool_lang = 'en-US'
+```
+
+The plugin calls the local CLI with `--json`. See the
+[installation and configuration guide](doc/LanguageTool.txt) for other options.
+
+# Tests
+
+Run the regression tests from the repository root with Vim and a POSIX shell.
+The second command also tests English and German against a real installation.
+
+```sh
+vim -Nu NONE -n -i NONE -es -S test/check.vim
+LT_JAR="$HOME/LanguageTool-6.6/languagetool-commandline.jar" \
+  vim -Nu NONE -n -i NONE -es -S test/integration.vim
+```
 
 # License
 

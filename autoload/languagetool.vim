@@ -2,7 +2,7 @@
 " Maintainer:   Dominique Pellé <dominique.pelle@gmail.com>
 " Screenshots:  http://dominique.pelle.free.fr/pic/LanguageToolVimPlugin_en.png
 "               http://dominique.pelle.free.fr/pic/LanguageToolVimPlugin_fr.png
-" Last Change:  2020/10/30
+" Last Change:  2026/12/19
 
 " Guess language from 'a:lang' (either 'spelllang' or 'v:lang')
 function s:FindLanguage(lang) "{{{1
@@ -71,312 +71,326 @@ function s:FindLanguage(lang) "{{{1
   return has_key(l:supportedLanguages, l:language) ? l:language : ''
 endfunction
 
-" Return a regular expression used to highlight a grammatical error
-" at line a:line in text.  The error starts at character a:start in
-" context a:context and its length in context is a:len.
-function s:LanguageToolHighlightRegex(line, context, start, len)  "{{{1
-  let l:start_idx     = byteidx(a:context, a:start)
-  let l:end_idx       = byteidx(a:context, a:start + a:len) - 1
-  let l:start_ctx_idx = byteidx(a:context, a:start + a:len)
-  let l:end_ctx_idx   = byteidx(a:context, a:start + a:len + 5) - 1
-
-  " The substitute allows matching errors which span multiple lines.
-  " The part after \ze gives a bit of context to avoid spurious
-  " highlighting when the text of the error is present multiple
-  " times in the line.
-  return '\V'
-  \     . '\%' . a:line . 'l'
-  \     . substitute(escape(a:context[l:start_idx : l:end_idx], "'\\"), ' ', '\\_\\s', 'g')
-  \     . '\ze'
-  \     . substitute(escape(a:context[l:start_ctx_idx : l:end_ctx_idx], "'\\"), ' ', '\\_\\s', 'g')
-endfunction
-
-" Unescape XML special characters in a:text.
-function s:XmlUnescape(text) "{{{1
-  " Change XML escape char such as &quot; into "
-  " Substitution of &amp; must be done last or else something
-  " like &amp;quot; would get first transformed into &quot;
-  " and then wrongly transformed into "  (correct is &quot;)
-  let l:escaped = substitute(a:text,    '&quot;', '"',  'g')
-  let l:escaped = substitute(l:escaped, '&apos;', "'",  'g')
-  let l:escaped = substitute(l:escaped, '&gt;',   '>',  'g')
-  let l:escaped = substitute(l:escaped, '&lt;',   '<',  'g')
-  let l:escaped = substitute(l:escaped, '&#x9;',  '	', 'g')
-  return          substitute(l:escaped, '&amp;',  '\&', 'g')
-endfunction
-
-" Parse a xml attribute such as: ruleId="FOO" in line a:line.
-" where ruleId is the key a:key, and FOO is the returned value corresponding
-" to that key.
-function s:ParseKeyValue(key, line) "{{{1
-  return s:XmlUnescape(matchstr(a:line, '\<' . a:key . '="\zs[^"]*\ze"'))
-endfunction
-
-" Set up configuration.
-" Returns 0 if success, < 0 in case of error.
-function s:LanguageToolSetUp() "{{{1
-  let s:languagetool_disable_rules = exists("g:languagetool_disable_rules")
-  \ ? g:languagetool_disable_rules
-  \ : 'WHITESPACE_RULE,EN_QUOTES'
-  let s:languagetool_enable_rules = exists("g:languagetool_enable_rules")
-  \ ? g:languagetool_enable_rules
-  \ : ''
-  let s:languagetool_disable_categories = exists("g:languagetool_disable_categories")
-  \ ? g:languagetool_disable_categories
-  \ : ''
-  let s:languagetool_enable_categories = exists("g:languagetool_enable_categories")
-  \ ? g:languagetool_enable_categories
-  \ : ''
-  let s:languagetool_win_height = exists("g:languagetool_win_height")
-  \ ? g:languagetool_win_height
-  \ : 14
-  let s:languagetool_encoding = &fenc ? &fenc : &enc
-
-  " Setting up language...
-  if exists("g:languagetool_lang")
-    let s:languagetool_lang = g:languagetool_lang
+function s:Command() abort "{{{1
+  if exists('g:languagetool_cmd')
+    " A user-supplied shell command may contain its own arguments.
+    let cmd = g:languagetool_cmd
   else
-    " Trying to guess language from 'spelllang' or 'v:lang'.
-    let s:languagetool_lang = s:FindLanguage(&spelllang)
-    if s:languagetool_lang == ''
-      let s:languagetool_lang = s:FindLanguage(v:lang)
-      if s:languagetool_lang == ''
-        echoerr 'Failed to guess language from spelllang=['
-        \ . &spelllang . '] or from v:lang=[' . v:lang . ']. '
-        \ . 'Defauling to English (en-US). '
-        \ . 'See ":help LanguageTool" regarding setting g:languagetool_lang.'
-        let s:languagetool_lang = 'en-US'
-      endif
+    let jar = get(g:, 'languagetool_jar', $HOME . '/languagetool/languagetool-commandline.jar')
+    if !filereadable(jar)
+      let jar = expand(escape(jar, '`*?[{'))
     endif
+    if !filereadable(jar)
+      throw 'Cannot find ' . jar . '. Check g:languagetool_jar.'
+    endif
+    let cmd = 'java -jar ' . shellescape(jar)
   endif
 
-  let s:languagetool_jar = exists("g:languagetool_jar")
-  \ ? g:languagetool_jar
-  \ : $HOME . '/languagetool/languagetool-commandline.jar'
+  let lang = exists('g:languagetool_lang') ? g:languagetool_lang : s:FindLanguage(&spelllang)
+  if empty(lang)
+    let lang = s:FindLanguage(v:lang)
+  endif
+  let cmd .= ' -c UTF-8 -l ' . shellescape(empty(lang) ? 'en-US' : lang)
+  for [flag, value] in [
+  \ ['-d', get(g:, 'languagetool_disable_rules', 'WHITESPACE_RULE,EN_QUOTES')],
+  \ ['-e', get(g:, 'languagetool_enable_rules', '')],
+  \ ['--disablecategories', get(g:, 'languagetool_disable_categories', '')],
+  \ ['--enablecategories', get(g:, 'languagetool_enable_categories', '')]]
+    if !empty(value)
+      let cmd .= ' ' . flag . ' ' . shellescape(value)
+    endif
+  endfor
+  return cmd . ' --json'
+endfunction
 
-  if !exists("g:languagetool_cmd") && !filereadable(s:languagetool_jar)
-    " Hmmm, can't find the jar file.  Try again with expand() in case user
-    " set it up as: let g:languagetool_jar = '$HOME/languagetool-commandline.jar'
-    let l:languagetool_jar = expand(s:languagetool_jar)
-    if !filereadable(expand(l:languagetool_jar))
-      echomsg "LanguageTool cannot be found at: " . s:languagetool_jar
-      echomsg "You need to install LanguageTool and/or set up g:languagetool_jar"
-      echomsg "to indicate the location of the languagetool-commandline.jar file."
+function s:Run(cmd, lines) abort "{{{1
+  let input = tempname()
+  let stderr = tempname()
+  try
+    " Use exactly one LF between lines, independent of 'fileformat' and
+    " 'fileencoding'. Vim already decoded the buffer into 'encoding'.
+    call writefile(a:lines, input, 'b')
+    let output = system(a:cmd . ' ' . shellescape(input) . ' 2> ' . shellescape(stderr))
+    let status = v:shell_error
+    if status
+      let detail = filereadable(stderr) ? join(readfile(stderr, '', 2), ' ') : ''
+      throw 'Command failed (exit ' . status . '): ' . detail
+    endif
+    return output
+  finally
+    call delete(input)
+    call delete(stderr)
+  endtry
+endfunction
+
+" Java counts UTF-16 code units, including combining marks. Vim uses bytes.
+" Older Vims lack strutf16len() and the UTF-16 flag to byteidxcomp().
+let s:astral = "[\U00010000-\U0010ffff]"
+function s:Utf16Len(text) abort "{{{1
+  if exists('*strutf16len')
+    return strutf16len(a:text, 1)
+  endif
+  let units = strchars(a:text)
+  if a:text =~# s:astral
+    for ch in split(a:text, '\zs')
+      let units += char2nr(ch) > 0xffff
+    endfor
+  endif
+  return units
+endfunction
+
+function s:ByteIndex(text, units) abort "{{{1
+  if a:units < 0 || a:units > strlen(a:text)
+    return -1
+  endif
+  if exists('*strutf16len')
+    let byte = byteidxcomp(a:text, a:units, 1)
+    " A position between surrogate halves is not a character boundary.
+    if a:units && byte == byteidxcomp(a:text, a:units - 1, 1)
       return -1
     endif
-    let s:languagetool_jar = l:languagetool_jar
+    return byte
   endif
-  return 0
-endfunction
-
-" Jump to a grammar mistake (called when pressing <Enter>
-" on a particular error in scratch buffer).
-function <sid>JumpToCurrentError() "{{{1
-  let l:save_cursor = getpos('.')
-  norm! $
-  if search('^Error:\s\+', 'beW') > 0
-    let l:error_idx = expand('<cword>')
-    let l:error = s:errors[l:error_idx - 1]
-    let l:line = l:error['fromy']
-    let l:col  = l:error['fromx']
-    let l:rule = l:error['ruleId']
-    call setpos('.', l:save_cursor)
-    if exists('*win_gotoid')
-      call win_gotoid(s:languagetool_text_winid)
-    else
-      exe s:languagetool_text_winid . ' wincmd w'
-    endif
-    exe 'norm! ' . l:line . 'G0'
-    if l:col > 0
-      exe 'norm! ' . (l:col  - 1) . 'l'
-    endif
-
-    echon 'Jump to error ' . l:error_idx . '/' . len(s:errors)
-    \ . ' ' . l:rule . ' @ ' . l:line . 'L ' . l:col . 'C'
-    norm! zz
-  else
-    call setpos('.', l:save_cursor)
-  endif
-endfunction
-
-" This function performs grammar checking of text in the current buffer.
-" It highlights grammar mistakes in current buffer and opens a scratch
-" window with all errors found.  It also populates the location-list of
-" the window with all errors.
-" a:line1 and a:line2 parameters are the first and last line number of
-" the range of line to check.
-" Returns 0 if success, < 0 in case of error.
-function languagetool#Check(line1, line2) "{{{1
-  if s:LanguageToolSetUp() < 0
-    return -1
-  endif
-  call languagetool#Clear()
-
-  " Using window ID is more reliable than window number.
-  " But win_getid() does not exist in old version of Vim.
-  let s:languagetool_text_winid = exists('*win_getid')
-  \                             ? win_getid() : winnr()
-  sil %y
-  botright new
-  set modifiable
-  let s:languagetool_error_buffer = bufnr('%')
-  sil put!
-
-  " LanguageTool somehow gives incorrect line/column numbers when
-  " reading from stdin so we need to use a temporary file to get
-  " correct results.
-  let l:tmpfilename = tempname()
-  let l:tmperror    = tempname()
-
-  let l:range = a:line1 . ',' . a:line2
-  silent exe l:range . 'w!' . l:tmpfilename
-
-  let l:languagetool_cmd = exists("g:languagetool_cmd")
-  \ ? g:languagetool_cmd
-  \ : 'java -jar ' . s:languagetool_jar
-
-  let l:languagetool_cmd = l:languagetool_cmd
-  \ . ' -c '    . s:languagetool_encoding
-  \ . (empty(s:languagetool_disable_rules) ? '' : ' -d '.s:languagetool_disable_rules)
-  \ . (empty(s:languagetool_enable_rules) ?  '' : ' -e '.s:languagetool_enable_rules)
-  \ . (empty(s:languagetool_disable_categories) ? '' : ' --disablecategories '.s:languagetool_disable_categories)
-  \ . (empty(s:languagetool_enable_categories) ?  '' : ' --enablecategories '.s:languagetool_enable_categories)
-  \ . ' -l '    . s:languagetool_lang
-  \ . ' --api ' . l:tmpfilename
-  \ . ' 2> '    . l:tmperror
-
-  sil exe '%!' . l:languagetool_cmd
-  call delete(l:tmpfilename)
-
-  if v:shell_error
-    echoerr 'Command [' . l:languagetool_cmd . '] failed with error: '
-    \      . v:shell_error
-    if filereadable(l:tmperror)
-      echoerr string(readfile(l:tmperror))
-    endif
-    call delete(l:tmperror)
-    call s:LanguageToolClear()
-    return -1
-  endif
-  call delete(l:tmperror)
-
-  " Loop on all errors in XML output of LanguageTool and
-  " collect information about all errors in list s:errors
-  let s:errors = []
-  while search('^<error ', 'eW') > 0
-    let l:l = getline('.')
-    " The fromx and tox given by LanguageTool are not reliable.
-    " They are even sometimes negative!
-
-    let l:error= {}
-    for l:k in [ 'fromy', 'fromx', 'tox', 'toy',
-    \            'ruleId', 'subId', 'msg', 'replacements',
-    \            'context', 'contextoffset', 'errorlength', 'url' ]
-      let l:error[l:k] = s:ParseKeyValue(l:k, l:l)
+  let index = a:units
+  if a:text =~# s:astral
+    let i = 0
+    for ch in split(a:text, '\zs')
+      if i >= index
+        break
+      endif
+      if char2nr(ch) > 0xffff
+        let index -= 1
+        if i == index
+          return -1
+        endif
+      endif
+      let i += strchars(ch)
     endfor
+  endif
+  return byteidxcomp(a:text, index)
+endfunction
 
-    " Make line/column number start at 1 rather than 0.
-    " Make also line number absolute as in buffer.
-    let l:error['fromy'] += a:line1
-    let l:error['fromx'] += 1
-    let l:error['toy']   += a:line1
-    let l:error['tox']   += 1
-
-    call add(s:errors, l:error)
+" Find the last line starting at or before this offset. The end position
+" of a match is exclusive. Both positions are relative to the checked lines.
+function s:Position(lines, starts, offset) abort "{{{1
+  let lo = 0
+  let hi = len(a:lines)
+  while lo + 1 < hi
+    let mid = (lo + hi) / 2
+    if a:starts[mid] <= a:offset
+      let lo = mid
+    else
+      let hi = mid
+    endif
   endwhile
-
-  if s:languagetool_win_height >= 0
-    " Reformat the output of LanguageTool (XML is not human friendly) and
-    " set up syntax highlighting in the buffer which shows all errors.
-    %d
-    call append(0, '# ' . l:languagetool_cmd)
-    set bt=nofile
-    setlocal nospell
-    syn clear
-    call matchadd('LanguageToolCmd',        '\%1l.*')
-    call matchadd('LanguageToolErrorCount', '^Error:\s\+\d\+/\d\+')
-    call matchadd('LanguageToolLabel',      '^\(Context\|Message\|Correction\|URL\):')
-    call matchadd('LanguageToolUrl',        '^URL:\s*\zs.*')
-
-    let l:i = 1
-    for l:error in s:errors
-      call append('$', 'Error:      '
-      \ . l:i . '/' . len(s:errors)
-      \ . ' '  . l:error['ruleId'] . ((len(l:error['subId']) ==  0) ? '' : ':') . l:error['subId']
-      \ . ' @ ' . l:error['fromy'] . 'L ' . l:error['fromx'] . 'C')
-      call append('$', 'Message:    '     . l:error['msg'])
-      call append('$', 'Context:    ' . l:error['context'])
-      let l:re =
-      \   '\%'  . line('$') . 'l\%9c'
-      \ . '.\{' . (4 + l:error['contextoffset']) . '}\zs'
-      \ . '.\{' .     (l:error['errorlength']) . '}'
-      if l:error['ruleId'] =~# 'HUNSPELL_RULE\|HUNSPELL_NO_SUGGEST_RULE\|MORFOLOGIK_RULE_\|_SPELLING_RULE\|_SPELLER_RULE'
-        call matchadd('LanguageToolSpellingError', l:re)
-      else
-        call matchadd('LanguageToolGrammarError', l:re)
-      endif
-      if !empty(l:error['replacements'])
-        call append('$', 'Correction: ' . l:error['replacements'])
-      endif
-      if !empty(l:error['url'])
-        call append('$', 'URL:        ' . l:error['url'])
-      endif
-      call append('$', '')
-      let l:i += 1
-    endfor
-    exe "norm! z" . s:languagetool_win_height . "\<CR>"
-    0
-    map <silent> <buffer> <CR> :call <sid>JumpToCurrentError()<CR>
-    redraw
-    echon 'Press <Enter> on error in scratch buffer to jump its location'
-    wincmd p
-  else
-    " Negative s:languagetool_win_height -> no scratch window.
-    bd!
-    unlet! s:languagetool_error_buffer
+  let byte = s:ByteIndex(a:lines[lo], a:offset - a:starts[lo])
+  if byte < 0
+    throw 'Invalid LanguageTool match offset'
   endif
+  return [lo, byte]
+endfunction
 
-  " Also highlight errors in original buffer and populate location list.
-  setlocal errorformat=%f:%l:%c:%m
-  for l:error in s:errors
-    let l:re = s:LanguageToolHighlightRegex(l:error['fromy'],
-    \                                       l:error['context'],
-    \                                       l:error['contextoffset'],
-    \                                       l:error['errorlength'])
-    if l:error['ruleId'] =~# 'HUNSPELL_RULE\|HUNSPELL_NO_SUGGEST_RULE\|MORFOLOGIK_RULE_\|_SPELLING_RULE\|_SPELLER_RULE'
-      call matchadd('LanguageToolSpellingError', l:re)
-    else
-      call matchadd('LanguageToolGrammarError', l:re)
+function s:Values(items) abort "{{{1
+  let values = []
+  if type(a:items) != v:t_list
+    throw 'Invalid LanguageTool suggestions or URLs'
+  endif
+  for item in a:items
+    if type(item) != v:t_dict || type(get(item, 'value', 0)) != v:t_string
+      throw 'Invalid LanguageTool suggestion or URL'
     endif
-    laddexpr expand('%') . ':'
-    \ . l:error['fromy'] . ':'  . l:error['fromx'] . ':'
-    \ . l:error['ruleId'] . ' ' . l:error['msg']
+    call add(values, item.value)
   endfor
+  return values
+endfunction
+
+function s:Parse(output, lines, first) abort "{{{1
+  try
+    let data = json_decode(a:output)
+  catch
+    throw 'Invalid JSON from LanguageTool'
+  endtry
+  if type(data) != v:t_dict || type(get(data, 'matches', 0)) != v:t_list
+    throw 'Expected a JSON object with a matches array'
+  endif
+  if empty(data.matches)
+    return []
+  endif
+  let starts = []
+  let size = 0
+  for line in a:lines
+    call add(starts, size)
+    let size += s:Utf16Len(line) + 1
+  endfor
+
+  " Discount the nonexistent LF after the final line.
+  let size -= 1
+  let errors = []
+  for m in data.matches
+    if type(m) != v:t_dict || type(get(m, 'offset', '')) != v:t_number
+    \ || type(get(m, 'length', '')) != v:t_number || m.offset < 0
+    \ || m.length < 0 || m.offset > size || m.length > size - m.offset
+    \ || type(get(m, 'rule', 0)) != v:t_dict || type(get(m.rule, 'id', 0)) != v:t_string
+    \ || type(get(m, 'message', 0)) != v:t_string
+      throw 'Invalid LanguageTool match'
+    endif
+    let [start, col] = s:Position(a:lines, starts, m.offset)
+    let [end, stop] = s:Position(a:lines, starts, m.offset + m.length)
+    let spelling = get(m.rule, 'issueType', '') ==# 'misspelling'
+    \ || m.rule.id =~# 'HUNSPELL_RULE\|HUNSPELL_NO_SUGGEST_RULE\|MORFOLOGIK_RULE_\|_SPELLING_RULE\|_SPELLER_RULE'
+    let subid = get(m.rule, 'subId', '')
+    if type(subid) != v:t_string && type(subid) != v:t_number
+      throw 'Invalid LanguageTool rule subId'
+    endif
+    let error = {'lnum': a:first + start, 'col': col + 1,
+    \ 'rule': m.rule.id . (len(subid) ? ':' . subid : ''), 'message': m.message,
+    \ 'corrections': s:Values(get(m, 'replacements', [])),
+    \ 'urls': s:Values(get(m.rule, 'urls', [])),
+    \ 'group': spelling ? 'LanguageToolSpellingError' : 'LanguageToolGrammarError',
+    \ 'positions': []}
+    if has_key(m, 'context')
+      let ctx = m.context
+      if type(ctx) != v:t_dict || type(get(ctx, 'text', 0)) != v:t_string
+      \ || type(get(ctx, 'offset', '')) != v:t_number || type(get(ctx, 'length', '')) != v:t_number
+      \ || ctx.offset < 0 || ctx.length < 0 || ctx.length > strlen(ctx.text) - ctx.offset
+        throw 'Invalid LanguageTool context'
+      endif
+      let error.context = ctx.text
+      let error.ctx_start = s:ByteIndex(ctx.text, ctx.offset)
+      let error.ctx_end = s:ByteIndex(ctx.text, ctx.offset + ctx.length)
+      if error.ctx_start < 0 || error.ctx_end < 0
+        throw 'Invalid LanguageTool context offset'
+      endif
+    endif
+    for i in range(start, end)
+      let left = i == start ? col : 0
+      let right = i == end ? stop : strlen(a:lines[i])
+      if right > left
+        call add(error.positions, [a:first + i, left + 1, right - left])
+      endif
+    endfor
+    call add(errors, error)
+  endfor
+  return errors
+endfunction
+
+function s:JumpToCurrentError() abort "{{{1
+  let header = search('^Error:\s\+\d', 'bcnW')
+  if !header
+    return
+  endif
+  let idx = str2nr(matchstr(getline(header), '\d\+'))
+  let error = s:errors[idx - 1]
+  if win_gotoid(s:text_win) && bufnr('%') == s:text_buf
+    call cursor(error.lnum, error.col)
+    normal! zz
+  endif
+endfunction
+
+function s:ShowErrors(cmd, height) abort "{{{1
+  botright new
+  let s:error_buf = bufnr('%')
+  let b:languagetool_scratch = 1
+  setlocal buftype=nofile bufhidden=wipe nobuflisted noswapfile nomodeline nospell
+  call setline(1, '# ' . a:cmd)
+  call matchadd('LanguageToolCmd',        '\%1l.*')
+  call matchadd('LanguageToolErrorCount', '^Error:\s\+\d\+/\d\+')
+  call matchadd('LanguageToolLabel',      '^\(Context\|Message\|Correction\|URL\):')
+  call matchadd('LanguageToolUrl',        '^URL:\s*\zs.*')
+
+  let i = 0
+  for error in s:errors
+    let i += 1
+    call append('$', printf('Error:      %d/%d %s @ %dL %dC',
+    \ i, len(s:errors), error.rule, error.lnum, error.col))
+    call append('$', 'Message:    ' . error.message)
+    if has_key(error, 'context')
+      let prefix = 'Context:    '
+      call append('$', prefix . error.context)
+      if error.ctx_end > error.ctx_start
+        call matchaddpos(error.group, [[line('$'), strlen(prefix) + error.ctx_start + 1,
+        \ error.ctx_end - error.ctx_start]])
+      endif
+    endif
+    if !empty(error.corrections)
+      call append('$', 'Correction: ' . join(error.corrections, ', '))
+    endif
+    for url in error.urls
+      call append('$', 'URL:        ' . url)
+    endfor
+    call append('$', '')
+  endfor
+  if a:height > 0
+    execute 'resize ' . str2nr(a:height)
+  endif
+  setlocal nomodifiable
+  call cursor(1, 1)
+  nnoremap <silent> <buffer> <CR> :call <SID>JumpToCurrentError()<CR>
+  call win_gotoid(s:text_win)
+endfunction
+
+function languagetool#Check(line1, line2) abort "{{{1
+  if v:version < 800 || !exists('*json_decode') || !exists('*matchaddpos')
+  \ || !has('quickfix') || &encoding !=# 'utf-8'
+    echohl ErrorMsg
+    echomsg 'LanguageTool requires Vim with JSON, quickfix and UTF-8 encoding'
+    echohl None
+    return -1
+  endif
+  if get(b:, 'languagetool_scratch', 0)
+    return -1
+  endif
+  try
+    let cmd = s:Command()
+    let lines = getline(a:line1, a:line2)
+    let errors = s:Parse(s:Run(cmd, lines), lines, a:line1)
+  catch
+    echohl ErrorMsg
+    echomsg 'LanguageTool: ' . v:exception
+    echohl None
+    return -1
+  endtry
+
+  call languagetool#Clear()
+  let s:text_win = win_getid()
+  let s:text_buf = bufnr('%')
+  let s:errors = errors
+  let locations = []
+  let s:highlights = []
+  for error in errors
+    call add(locations, {'bufnr': s:text_buf, 'lnum': error.lnum,
+    \ 'col': error.col, 'text': error.rule . ' ' . error.message})
+    " Older matchaddpos() implementations accept at most eight positions.
+    for i in range(0, len(error.positions) - 1, 8)
+      call add(s:highlights, matchaddpos(error.group, error.positions[i : i+7]))
+    endfor
+  endfor
+  call setloclist(0, [], ' ', {'title': 'LanguageTool', 'items': locations})
+  let s:list_id = getloclist(0, {'id': 0}).id
+  let height = get(g:, 'languagetool_win_height', 14)
+  if height >= 0
+    call s:ShowErrors(cmd, height)
+  endif
   return 0
 endfunction
 
-" This function clears syntax highlighting created by LanguageTool plugin
-" and removes the scratch window containing grammar errors.
-function languagetool#Clear() "{{{1
-  if exists('s:languagetool_error_buffer')
-    if bufexists(s:languagetool_error_buffer)
-      sil! exe "bd! " . s:languagetool_error_buffer
+function languagetool#Clear() abort "{{{1
+  if !exists('s:text_win')
+    return
+  endif
+  let current = win_getid()
+  if exists('s:error_buf') && getbufvar(s:error_buf, 'languagetool_scratch', 0)
+    execute 'bwipeout ' . s:error_buf
+  endif
+  if win_gotoid(s:text_win)
+    for id in s:highlights
+      silent! call matchdelete(id)
+    endfor
+    if getloclist(0, {'id': 0}).id == s:list_id
+      call setloclist(0, [], 'r')
+      lclose
     endif
   endif
-  if exists('s:languagetool_text_winid')
-    let l:win = winnr()
-    " Using window ID is more reliable than window number.
-    " But win_getid() does not exist in old version of Vim.
-    if exists('*win_gotoid')
-      call win_gotoid(s:languagetool_text_winid)
-    else
-      exe s:languagetool_text_winid . ' wincmd w'
-    endif
-    call setmatches(filter(getmatches(), 'v:val["group"] !~# "LanguageTool.*Error"'))
-    lexpr ''
-    lclose
-    exe l:win . ' wincmd w'
-  endif
-  unlet! s:languagetool_error_buffer
-  unlet! s:languagetool_text_winid
+  call win_gotoid(current)
+  unlet! s:error_buf s:text_win s:text_buf s:errors s:highlights s:list_id
 endfunction

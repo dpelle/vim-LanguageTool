@@ -2,9 +2,10 @@
 *LanguageTool*
 
 Author:      Dominique Pellé <dominique.pelle@gmail.com>
-Last Change: 23 Jan 2021
+Last Change: 19 Dec 2026
 
-For Vim version 7.0 and above
+For Vim 8.2 or newer with |json_decode()|, |matchaddpos()|, |+quickfix|
+and 'encoding' set to utf-8.
 
 ============================================================================
 
@@ -57,7 +58,7 @@ an idea of what the LanguageTool plugin does:
 
 LanguageTool can be downloaded from:
 
-  http://www.languagetool.org/
+  https://languagetool.org/download/
 
 ============================================================================
 
@@ -65,83 +66,43 @@ LanguageTool can be downloaded from:
 
 4.1 Installing the plugin~
 
-Preferably install the vim-LanguageTool plugin using a plugin
-manager such as vim-plug or Vundle.
+With vim-plug, point |vimrc| at the local checkout that contains the fix: >
 
-With vim-plug, you can install the plugin by adding this line to your
-~/.vimrc file: >
+  Plug '~/src/vim-LanguageTool'
 
-  Plug 'dpelle/vim-LanguageTool'
+Alternatively, install as a Vim package. From this checkout on Unix: >
 
-Then run: >
-
-  :PlugInstall
-
-Alternatively, if you don't use a Vim plugin manager, copy the following
-3 files from https://github.com/dpelle/vim-LanguageTool into: >
-
-  ~/.vim/autoload/languagetool.vim
-  ~/.vim/plugin/LanguageTool.vim
-  ~/.vim/doc/LanguageTool.txt
+  $ mkdir -p ~/.vim/pack/local/start/vim-LanguageTool
+  $ cp -R autoload plugin doc ~/.vim/pack/local/start/vim-LanguageTool/
 
 Then index the documentation: >
 
-  $ vim -c 'helptags ~/.vim/doc'
+  $ vim -c 'helptags ~/.vim/pack/local/start/vim-LanguageTool/doc' -c quit
 
-You have to enable plugins by adding these two lines in your |.vimrc| file: >
-
-  :set nocompatible
-  :filetype plugin on
+Restart Vim and make sure 'compatible' is off and 'loadplugins' is on.
 
 4.2 Installing LanguageTool~
 
-To use this plugin, you need to install the Java LanguageTool program.
-Recent versions of LanguageTool require Java-8.
+Install the standalone Java distribution from https://languagetool.org/download/
+and the Java version required by that release. LanguageTool 6.6 requires
+Java 17 or newer. For example: >
 
-4.2.1 Download the stand-alone version of LanguageTool~
+  $ cd "$HOME"
+  $ wget https://languagetool.org/download/LanguageTool-6.6.zip
+  $ unzip LanguageTool-6.6.zip
+  $ java -jar LanguageTool-6.6/languagetool-commandline.jar --version
 
-Download the latest stable stand-alone version of LanguageTool
-(file LanguageTool-*.zip) from http://www.languagetool.org/download/ >
+Keep the extracted libraries alongside the JAR. The command-line tool must
+support --json. LanguageTool 6.0 removed the former --api XML option.
 
-  $ wget https://languagetool.org/download/LanguageTool-5.2.zip
-  $ unzip LanguageTool-5.2.zip
-
-This should extract the file LanguageTool-5.2/languagetool-commandline.jar
-among several other files.
-
-A more recent version may be available by the time you read this.
-
-Alternatively, you can choose to download the latest daily snapshot
-(file LanguageTool-*-snapshot.zip). This is a more recent version of
-LanguageTool than the stable version, but it is less tested: >
-
-  $ wget https://languagetool.org/download/snapshots/LanguageTool-20210123-snapshot.zip
-  $ unzip LanguageTool-20210123-snapshot.zip
-
-4.2.2 Build LanguageTool from sources in git~
-
-If you prefer to build LanguageTool yourself from sources, you first need
-to install the prerequisite packages. On Ubuntu, you need to install the
-following packages: >
-
-  $ sudo apt-get install openjdk-8-jdk maven git
-
-LanguageTool can then be downloaded and built with Maven as follows: >
-
-  $ git clone https://github.com/languagetool-org/languagetool.git
-  $ cd languagetool
-  $ mvn clean package
-
-After the build, the command line version of LanguageTool can be found in: >
-
-  languaetool/languagetool-standalone/target/LanguageTool-5.3-SNAPSHOT/LanguageTool-5.3-SNAPSHOT/languagetool-commandline.jar
+Daily snapshots are available at https://languagetool.org/download/snapshots/
+and source build instructions at https://github.com/languagetool-org/languagetool.
 
 4.3 Configuring the location of the jar file~
 
-After installing LanguageTool, you must specify the location of the file
-languagetool-commandline.jar in your $HOME/.vimrc file. Example: >
+Set the path to the command-line JAR in your |vimrc|. Example: >
 
-  :let g:languagetool_jar='$HOME/languagetool/languagetool-standalone/target/LanguageTool-5.3-SNAPSHOT/LanguageTool-5.3-SNAPSHOT/languagetool-commandline.jar'
+  let g:languagetool_jar = $HOME . '/LanguageTool-6.6/languagetool-commandline.jar'
 
 See section |languagetool-configuration| for more optional settings.
 
@@ -149,32 +110,28 @@ See section |languagetool-configuration| for more optional settings.
 
 5. Configuration                                 *languagetool-configuration*
 
-LanguageTool plugin uses character encoding from the 'fenc' option or from
-the 'enc' option if 'fenc' is empty.
+The plugin checks the selected lines from the current buffer, including
+unsaved edits. It sends UTF-8 text with LF separators to the local CLI.
+The file's 'fileencoding' and 'fileformat' are left unchanged.
 
 Several global variables can be set in your |vimrc| to configure the behavior
 of the LanguageTool plugin.
 
 g:languagetool_jar                                       *g:languagetool_jar*
 
-  This variable specifies the location of the LanguageTool java grammar
-  checker program. Default is empty.
-
-  Example: >
-
-  :let g:languagetool_jar='$HOME/languagetool/languagetool-standalone/target/LanguageTool-5.0-SNAPSHOT/LanguageTool-5.0-SNAPSHOT/languagetool-commandline.jar'
+  Path to the command-line JAR. The default is
+  $HOME/languagetool/languagetool-commandline.jar. Supply the path without
+  shell quoting. The plugin quotes it when building the command.
 
 g:languagetool_cmd                                       *g:languagetool_cmd*
 
-  Conversely, you could use this variable to specify by yourself the
-  command call. This variable takes priority over g:languagetool_jar.
-  This is useful for system package management installs like for
-  archlinux.
+  A custom shell command takes priority over |g:languagetool_jar|. Use this
+  only for a trusted command. Quote paths and arguments in the command
+  yourself. The plugin appends the language, rule settings, --json and the
+  path to a temporary input file. The command must write only JSON to stdout
+  and send diagnostics to stderr. Example: >
 
-  Example: >
-
-  :let g:languagetool_cmd='/usr/bin/languagetool'
-  :let g:languagetool_cmd='java -jar $HOME/languagetool/languagetool-standalone/target/LanguageTool-4.3-SNAPSHOT/LanguageTool-4.3-SNAPSHOT/languagetool-commandline.jar'
+  let g:languagetool_cmd = '/usr/bin/languagetool'
 
 g:languagetool_lang                                      *g:languagetool_lang*
 
@@ -257,7 +214,7 @@ g:languagetool_enable_rules                     *g:languagetool_enable_rules*
   Those rules can be enabled by setting the g:languagetool_enable_rules
   variable. Example: >
 
-  :let g:languagetool_enable_rules=PASSIVE_VOICE
+  :let g:languagetool_enable_rules='PASSIVE_VOICE'
 
 g:languagetool_disable_categories         *g:languagetool_disable_categories*
 
@@ -324,7 +281,9 @@ The two commands are also available from the menu in gvim: >
 Using the error scratch window~
 
 Pressing <Enter> on an error in the error scratch buffer will jump to that
-error.
+error. Columns are one-based byte positions, as in |col()|. Run the check
+again after editing the text to refresh positions. If the command fails or
+returns invalid results, the previous results remain visible.
 
 Using the Location-list~
 
